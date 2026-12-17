@@ -20,6 +20,8 @@ const IDENTIFIERS: [&str; 7] = [
     "84-121123-0000",
     "84-121123-0001",
 ];
+/// The clips `conversation.wav` joins, Alice then Bob.
+const CONVERSATION: [&str; 2] = ["2277-149896-0002", "2035-147960-0001"];
 
 fn verify_digest(mut source: impl Read, expected: &str) -> anyhow::Result<()> {
     let mut digest = Sha256::new();
@@ -60,6 +62,23 @@ fn decode_audio(bytes: &[u8]) -> anyhow::Result<Vec<i16>> {
     Ok(samples)
 }
 
+/// Joins two speakers' clips around half a second of silence.
+fn conversation(first: &[i16], second: &[i16]) -> Vec<i16> {
+    let mut samples = Vec::with_capacity(first.len() + 8000 + second.len());
+    samples.extend_from_slice(first);
+    samples.resize(first.len() + 8000, 0);
+    samples.extend_from_slice(second);
+    samples
+}
+
+/// Writes `samples` under a temporary name, then renames them into `destination`.
+fn write_clip(destination: &Path, samples: &[i16]) -> anyhow::Result<()> {
+    let temporary = destination.with_extension("part");
+    write_samples(File::create(&temporary)?, samples)?;
+    std::fs::rename(temporary, destination)?;
+    Ok(())
+}
+
 fn write_samples(output: impl Write + Seek, samples: &[i16]) -> anyhow::Result<()> {
     let specification = hound::WavSpec {
         channels: 1,
@@ -84,6 +103,7 @@ fn field<'row>(row: &'row Row, name: &str) -> anyhow::Result<&'row Field> {
 fn extract(source: File, folder: &Path) -> anyhow::Result<()> {
     let reader = SerializedFileReader::new(source)?;
     let mut wanted = IDENTIFIERS.to_vec();
+    let mut speakers: [Vec<i16>; 2] = Default::default();
     for row in reader.get_row_iter(None)? {
         let row = row?;
         let Field::Str(identifier) = field(&row, "id")? else {
@@ -103,14 +123,18 @@ fn extract(source: File, folder: &Path) -> anyhow::Result<()> {
         };
         let samples =
             decode_audio(bytes.data()).with_context(|| format!("Decoding {identifier}"))?;
-        let destination = folder.join(format!("{identifier}.wav"));
-        let temporary = destination.with_extension("part");
-        write_samples(File::create(&temporary)?, &samples)?;
-        std::fs::rename(temporary, destination)?;
+        write_clip(&folder.join(format!("{identifier}.wav")), &samples)?;
         println!("{identifier} {text}");
+        if let Some(speaker) = CONVERSATION.iter().position(|clip| clip == identifier) {
+            speakers[speaker] = samples;
+        }
         wanted.swap_remove(position);
         if wanted.is_empty() {
-            return Ok(());
+            let [first, second] = &speakers;
+            return write_clip(
+                &folder.join("conversation.wav"),
+                &conversation(first, second),
+            );
         }
     }
     anyhow::bail!("Missing clips {wanted:?}")
@@ -126,13 +150,10 @@ fn write_cohort_clip(
         return Ok(());
     }
     std::fs::create_dir_all(folder)?;
-    let destination = folder.join(format!("{identifier}.wav"));
-    let temporary = destination.with_extension("part");
-    write_samples(
-        File::create(&temporary)?,
+    write_clip(
+        &folder.join(format!("{identifier}.wav")),
         &samples[..samples.len().min(128000)],
     )?;
-    std::fs::rename(temporary, destination)?;
     selected.insert(identifier.to_owned());
     Ok(())
 }
@@ -207,6 +228,13 @@ fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn conversation_puts_half_a_second_of_silence_between_the_speakers() {
+        let mut expected = vec![7, -3, 12];
+        expected.extend([0; 8000]);
+        expected.extend([-9, 4]);
+        assert_eq!(conversation(&[7, -3, 12], &[-9, 4]), expected);
+    }
 
     #[test]
     fn cohort_selects_six_distinct_clips_and_bounds_duration() {
