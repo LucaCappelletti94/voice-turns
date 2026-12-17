@@ -1,6 +1,7 @@
 mod choice;
 
 use core::cell::{Cell, RefCell};
+use sha2::{Digest, Sha256};
 use std::rc::Rc;
 use voice_turns::{Encoder, Engine, Finalized, Phonon, Stream};
 use voice_turns_protocol::{
@@ -12,6 +13,31 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
     DedicatedWorkerGlobalScope, MessageEvent, ReadableStreamDefaultReader,
     ReadableStreamReadResult, Response,
+};
+
+/// A model file at a pinned Hugging Face revision, with the SHA-256 digest `scripts/models.sh` checks.
+struct Model {
+    name: &'static str,
+    url: &'static str,
+    sha256: &'static str,
+}
+
+const SPEAKER: Model = Model {
+    name: "speaker.onnx",
+    url: "https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/resolve/f0c48c298fd835726c27956a5d617bad7115627e/voxceleb_resnet34_LM.onnx",
+    sha256: "7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068",
+};
+
+const SEGMENTATION: Model = Model {
+    name: "segmentation.onnx",
+    url: "https://huggingface.co/onnx-community/pyannote-segmentation-3.0/resolve/733a93b6473d019a773298e08cefa686894b1854/onnx/model.onnx",
+    sha256: "057ee564753071c0b09b5b611648b50ac188d50846bff5f01e9f7bbf1591ea25",
+};
+
+const PHONON: Model = Model {
+    name: "phonon-2.bps.tar.zst",
+    url: "https://huggingface.co/FermionResearch/Phonon-2/resolve/3e6ab3a81d73b4d424ff34cc72535deb606378ef/phonon-2.bps.tar.zst",
+    sha256: "98125795b6dda72f5c6eee9ba33d19815df65dcb18b50a357bf9f73c9935309e",
 };
 
 /// What this worker hosts, from the role in its name.
@@ -37,7 +63,7 @@ impl English {
         reporter: &RefCell<Reporter<'_>>,
     ) -> Result<Self, Failure> {
         let model = {
-            let [archive] = download(["./models/phonon-2.bps.tar.zst"], reporter).await?;
+            let [archive] = download([&PHONON], reporter).await?;
             let mut reporter = reporter.borrow_mut();
             reporter.report(Progress::begin(Stage::Unpack));
             Phonon::load_with_progress(&archive, |done, total| {
@@ -143,23 +169,24 @@ fn declared(response: &Response) -> Option<u64> {
     headers.get("content-length").ok()??.parse().ok()
 }
 
-/// Fetches every path at once and reports the bytes received against their summed declared size.
+/// Fetches every model at once, reports the bytes received against their summed declared size
+/// and rejects a body whose digest differs from the pinned one.
 async fn download<const N: usize>(
-    paths: [&str; N],
+    models: [&Model; N],
     reporter: &RefCell<Reporter<'_>>,
 ) -> Result<[Vec<u8>; N], Failure> {
-    let fetches = paths.map(|path| (path, scope().fetch_with_str(path)));
+    let fetches = models.map(|model| (model, scope().fetch_with_str(model.url)));
     let mut responses = Vec::with_capacity(N);
-    for (path, fetch) in fetches {
+    for (model, fetch) in fetches {
         let response: Response = JsFuture::from(fetch)
             .await
-            .map_err(rejected(path))?
+            .map_err(rejected(model.name))?
             .dyn_into()
-            .map_err(rejected(path))?;
+            .map_err(rejected(model.name))?;
         if !response.ok() {
-            return Err(failure(path, &format!("HTTP {}", response.status())));
+            return Err(failure(model.name, &format!("HTTP {}", response.status())));
         }
-        responses.push((path, response));
+        responses.push((model, response));
     }
     let total = responses
         .iter()
@@ -175,28 +202,33 @@ async fn download<const N: usize>(
         });
     };
     report();
-    let bodies = futures_util::future::try_join_all(responses.iter().map(|(path, response)| {
+    let bodies = futures_util::future::try_join_all(responses.iter().map(|(model, response)| {
         let (received, report) = (&received, &report);
         async move {
             let reader: ReadableStreamDefaultReader = response
                 .body()
-                .ok_or_else(|| failure(path, "empty response"))?
+                .ok_or_else(|| failure(model.name, "empty response"))?
                 .get_reader()
                 .unchecked_into();
             let capacity = declared(response).and_then(|size| usize::try_from(size).ok());
             let mut bytes = Vec::with_capacity(capacity.unwrap_or(0));
+            let mut digest = Sha256::new();
             loop {
                 let chunk: ReadableStreamReadResult = JsFuture::from(reader.read())
                     .await
-                    .map_err(rejected(path))?
+                    .map_err(rejected(model.name))?
                     .unchecked_into();
                 if chunk.get_done().unwrap_or(false) {
+                    if format!("{:x}", digest.finalize()) != model.sha256 {
+                        return Err(failure(model.name, "unexpected SHA-256 digest"));
+                    }
                     return Ok::<_, Failure>(bytes);
                 }
                 let chunk: js_sys::Uint8Array = chunk.get_value().unchecked_into();
                 let start = bytes.len();
                 bytes.resize(start + chunk.length() as usize, 0);
                 chunk.copy_to(&mut bytes[start..]);
+                digest.update(&bytes[start..]);
                 received.set(received.get() + u64::from(chunk.length()));
                 report();
             }
@@ -210,11 +242,7 @@ async fn download<const N: usize>(
 
 impl Speakers {
     async fn load(reporter: &RefCell<Reporter<'_>>) -> Result<Self, Failure> {
-        let [speaker, segmentation] = download(
-            ["./models/speaker.onnx", "./models/segmentation.onnx"],
-            reporter,
-        )
-        .await?;
+        let [speaker, segmentation] = download([&SPEAKER, &SEGMENTATION], reporter).await?;
         reporter
             .borrow_mut()
             .report(Progress::begin(Stage::Prepare));

@@ -36,4 +36,4 @@ for variant in single single-relaxed threads threads-relaxed; do
     bindgen "$target/wasm32-unknown-unknown/release/voice_turns_engine.wasm" "dist/engine/$variant" engine
 done
 printf '%s\n' 'import init from "./app.js"; await init();' >dist/start.js
-cp demo/web/index.html demo/web/style.css demo/web/worker.js demo/credits.html dist/
+cp demo/web/index.html demo/web/style.css demo/web/worker.js demo/web/_headers demo/credits.html dist/

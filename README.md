@@ -11,7 +11,7 @@ Recognize enrolled speakers and estimate English word times locally. Feed `Engin
 
 Install the `wasm32-unknown-unknown` Rust target, a nightly toolchain with `rust-src`, `wasm-bindgen-cli` version `0.2.129` and `miniserve`. Run `sh scripts/models.sh` and `sh scripts/demo.sh`, then `miniserve --index index.html --port 8137 --header Cross-Origin-Opener-Policy:same-origin --header Cross-Origin-Embedder-Policy:require-corp dist`. Open `http://localhost:8137` in a browser with `WebAssembly SIMD` and Web Audio support. Without the two headers the engine runs on one thread.
 
-Use `HTTPS` for microphone access away from localhost. Add each person's voice alone, then start the microphone. Reload to discard profiles and results.
+Pushing a `v*` tag deploys the page to Cloudflare Pages once CI passes. Use `HTTPS` for microphone access away from localhost. Add each person's voice alone, then start the microphone. Reload to discard profiles and results.
 
 The chat shows new messages first. Expand a timestamp for word timings and match scores.
 
@@ -19,7 +19,7 @@ The demo uses `Engine::calibrated` with Hamming windows for enrollment and recog
 
 With the [Tauri mobile prerequisites](https://v2.tauri.app/start/prerequisites/) and `tauri-cli` installed, run `sh scripts/mobile.sh android build --target aarch64 --apk` or `sh scripts/mobile.sh ios build` on a Mac with Xcode signing configured.
 
-The [speaker models](demo/credits.html) run on `Burn Flex`. The first English transcription loads the 164 MB [Phonon-2](https://huggingface.co/FermionResearch/Phonon-2) archive locally and picks the fastest encoder among WebGPU, WebGL2 and the CPU. Pass the archive bytes to `Phonon::load` and the model to `Engine::enable_english` to label timed words with speakers. A stream then also returns English segments, as does `Engine::stream_with_english(true)` without the model, and `Phonon::transcribe` turns each into words on an `Encoder`. The encoder runs on the CPU, on `wgpu` with the `gpu` feature, or on WebGL2 in a browser with the `webgl` feature.
+The [speaker models](demo/credits.html) run on `Burn Flex`. The page downloads them, and at the first English transcription the 164 MB [Phonon-2](https://huggingface.co/FermionResearch/Phonon-2) archive, from their pinned Hugging Face revisions and checks each SHA-256 digest. Transcription picks the fastest encoder among WebGPU, WebGL2 and the CPU. Pass the archive bytes to `Phonon::load` and the model to `Engine::enable_english` to label timed words with speakers. A stream then also returns English segments, as does `Engine::stream_with_english(true)` without the model, and `Phonon::transcribe` turns each into words on an `Encoder`. The encoder runs on the CPU, on `wgpu` with the `gpu` feature, or on WebGL2 in a browser with the `webgl` feature.
 
 ## Public speech tests
 
