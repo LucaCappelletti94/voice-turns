@@ -1,5 +1,6 @@
 # voice-turns
 
+[![CI](https://github.com/LucaCappelletti94/voice-turns/actions/workflows/ci.yml/badge.svg)](https://github.com/LucaCappelletti94/voice-turns/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/Rust-2024-934b27)](https://www.rust-lang.org/edition-guide/rust-2024/)
 
 Recognize enrolled speakers and estimate English word times locally. Feed `Engine::enroll`, `Engine::analyze` or `Stream::push` normalized mono `f32` samples at 16 kHz. Call `Stream::finish` for the tail. All intervals are half-open sample offsets from the start of the recording.

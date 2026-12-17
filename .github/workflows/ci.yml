@@ -1,0 +1,163 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  assets:
+    name: Models and fixtures
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            models
+            fixtures/*.wav
+          key: assets-${{ hashFiles('scripts/models.sh', 'tools/fixtures/Cargo.toml', 'tools/fixtures/src/**') }}
+      - name: Download the models
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: sh scripts/models.sh
+      - name: Extract the LibriSpeech fixtures
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo run --release --manifest-path tools/fixtures/Cargo.toml
+
+  library:
+    name: Library
+    needs: assets
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Format
+        run: |
+          for manifest in Cargo.toml demo/*/Cargo.toml tools/*/Cargo.toml; do
+            cargo fmt --check --manifest-path "$manifest"
+          done
+      - name: Clippy
+        run: |
+          cargo clippy --release --all-targets -- -D warnings
+          cargo clippy --release --all-targets --features gpu -- -D warnings
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            models
+            fixtures/*.wav
+          key: assets-${{ hashFiles('scripts/models.sh', 'tools/fixtures/Cargo.toml', 'tools/fixtures/src/**') }}
+          fail-on-cache-miss: true
+      - name: Test
+        run: cargo test --release -- --include-ignored --test-threads 2
+
+  tools:
+    name: Tools
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy
+        run: |
+          for tool in fixtures meetings parakeet whisper; do
+            cargo clippy --release --all-targets --manifest-path "tools/$tool/Cargo.toml" -- -D warnings
+          done
+      - name: Test
+        run: |
+          for tool in fixtures meetings; do
+            cargo test --release --manifest-path "tools/$tool/Cargo.toml"
+          done
+
+  demo:
+    name: Demo
+    needs: assets
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libasound2-dev
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --target wasm32-unknown-unknown
+          rustup toolchain install nightly --profile minimal --component rust-src --target wasm32-unknown-unknown
+          rustup default stable
+      - name: Install wasm-bindgen and the Tauri CLI
+        run: |
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl.tar.gz
+          curl -fsSLO https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v2.12.1/cargo-tauri-x86_64-unknown-linux-gnu.tgz
+          sha256sum -c <<'EOF'
+          82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e  wasm-bindgen-0.2.129-x86_64-unknown-linux-musl.tar.gz
+          04ef3a9a2ed7b7dc479bef08ab40deee80065c99fc778f79ebce775eb72bbeff  cargo-tauri-x86_64-unknown-linux-gnu.tgz
+          EOF
+          tar xzf wasm-bindgen-0.2.129-x86_64-unknown-linux-musl.tar.gz --strip-components 1 -C "$bin" wasm-bindgen-0.2.129-x86_64-unknown-linux-musl/wasm-bindgen
+          tar xzf cargo-tauri-x86_64-unknown-linux-gnu.tgz -C "$bin" cargo-tauri
+          echo "$bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            demo/web -> target
+            demo/engine -> target/single
+            demo/engine -> target/single-relaxed
+            demo/engine -> target/threads
+            demo/engine -> target/threads-relaxed
+            demo/protocol -> target
+            demo/capture -> target
+            demo/src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            models
+            fixtures/*.wav
+          key: assets-${{ hashFiles('scripts/models.sh', 'tools/fixtures/Cargo.toml', 'tools/fixtures/src/**') }}
+          fail-on-cache-miss: true
+      - name: Build the page and the engine variants
+        run: sh scripts/demo.sh
+      - name: Lint the page and the engine
+        env:
+          RUSTFLAGS: -C target-feature=+simd128
+        run: |
+          CARGO_TARGET_DIR=demo/engine/target/single cargo clippy --release --target wasm32-unknown-unknown --manifest-path demo/engine/Cargo.toml -- -D warnings
+          CARGO_TARGET_DIR=demo/web/target cargo clippy --release --target wasm32-unknown-unknown --manifest-path demo/web/Cargo.toml -- -D warnings
+      - name: Lint and test the shared crates
+        run: |
+          for crate in protocol capture; do
+            cargo clippy --release --all-targets --manifest-path "demo/$crate/Cargo.toml" -- -D warnings
+            cargo test --release --manifest-path "demo/$crate/Cargo.toml"
+          done
+      - name: Generate the app icons
+        working-directory: demo
+        run: cargo tauri icon src-tauri/icons/source.svg --output src-tauri/icons
+      - name: Lint and test the app
+        run: |
+          cargo clippy --release --all-targets --manifest-path demo/src-tauri/Cargo.toml -- -D warnings
+          cargo test --release --manifest-path demo/src-tauri/Cargo.toml -- --include-ignored --test-threads 2
