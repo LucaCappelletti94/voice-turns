@@ -1,0 +1,4 @@
+/gen/
+/target/
+/icons/*
+!/icons/source.svg

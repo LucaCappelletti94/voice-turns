@@ -1,0 +1,18 @@
+[package]
+name = "voice-turns-fixtures"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+claxon = "0.4"
+hound = "3.5"
+parquet = { version = "60", default-features = false, features = ["snap"] }
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+tempfile = "3"

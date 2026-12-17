@@ -1,0 +1,15 @@
+[package]
+name = "voice-turns-protocol"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde-wasm-bindgen = "0.6"
+js-sys = "0.3"
+thiserror = "2"
+voice-turns = { path = "../..", default-features = false, optional = true }
+
+[features]
+library = ["dep:voice-turns"]

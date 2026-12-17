@@ -1,0 +1,16 @@
+[package]
+name = "voice-turns-parakeet"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+parakeet-rs = { version = "=0.5.0", default-features = false, features = ["cpu", "load-dynamic"] }
+voice-turns = { path = "../.." }
+
+[dev-dependencies]
+hound = "3.5"
+voice-turns-meetings = { path = "../meetings" }

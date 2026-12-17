@@ -1,0 +1,30 @@
+[package]
+name = "voice-turns"
+version = "0.1.0"
+edition = "2024"
+publish = false
+include = ["src/", "README.md", "Cargo.toml"]
+
+[features]
+default = ["parallel"]
+parallel = ["phonon-core/parallel", "burn/rayon"]
+gpu = ["dep:phonon-gpu", "dep:wgpu"]
+webgl = ["dep:phonon-gl"]
+benchmark = []
+
+[dependencies]
+burn = { version = "=0.23.0-pre.3", default-features = false, features = ["std", "flex", "simd"] }
+kaldi-fbank = "0.3"
+phonon-core = { git = "https://github.com/unvop/phonon-2-web", rev = "74e7c7279ae22a8024f1b07485166e1d5f78b866", default-features = false }
+phonon-gl = { git = "https://github.com/unvop/phonon-2-web", rev = "74e7c7279ae22a8024f1b07485166e1d5f78b866", optional = true }
+phonon-gpu = { git = "https://github.com/unvop/phonon-2-web", rev = "74e7c7279ae22a8024f1b07485166e1d5f78b866", optional = true }
+pollster = "0.4"
+prost = "0.14"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { version = "30", optional = true }
+
+[dev-dependencies]
+hound = "3.5"

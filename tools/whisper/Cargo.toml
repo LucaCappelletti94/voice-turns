@@ -1,0 +1,20 @@
+[package]
+name = "voice-turns-whisper"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+default = []
+cuda = ["whisper-rs/cuda"]
+
+[dependencies]
+anyhow = "1"
+voice-turns = { path = "../.." }
+whisper-rs = "=0.16.0"
+
+[dev-dependencies]
+hound = "3.5"
+voice-turns-meetings = { path = "../meetings" }
